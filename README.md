@@ -33,3 +33,17 @@ The overview bars, month tabs and weekly tables are built from this file. Keep f
 | M | Contents |
 | F | Full screen |
 | W or ✎ | Whiteboard (writing stays until cleared; rub with the back of the hand to erase) |
+
+## Graphics tablet and online class
+Share the browser window (or the whole screen) in Zoom or Google Meet and teach with the pen.
+
+| Pen | What students see |
+|---|---|
+| Held just above the tablet, whiteboard closed | A red dot that follows the pen |
+| Whiteboard open | A ring in the pen colour around the tip, while pointing and while writing |
+| Eraser selected, eraser end, or the side button held (if the driver sends it as right click) | A circle the size of the eraser |
+| Pressing harder or softer | A thicker or thinner line (pen tool only) |
+
+With the whiteboard closed, a pen tap works like a click (next step, buttons). Dragging the pen does not change the slide. A palm resting on a pen display is ignored while the pen is near.
+
+**Tablet driver setting:** turn **Windows Ink** on in the tablet driver (Wacom, XP-Pen, Huion) and use Chrome or Edge. With it off, Windows reports the pen as a mouse: writing and the ring on the whiteboard still work, but there is no pressure, and with the whiteboard closed you see the normal arrow instead of the red dot.

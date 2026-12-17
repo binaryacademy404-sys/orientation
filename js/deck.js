@@ -221,9 +221,10 @@
     const g = e.target.closest('[data-goto]');
     if (g) { e.preventDefault(); goto(g.dataset.goto); }
   });
-  let tx = null, ty = null;
+  let tx = null, ty = null, byPen = false;
+  deck.addEventListener('pointerdown', (e) => { byPen = e.pointerType === 'pen'; }, true);   // a pen points and writes; only fingers swipe
   deck.addEventListener('touchstart', (e) => {
-    if (e.target.closest('input,select,button,[data-w] svg,.no-swipe')) { tx = null; return; }
+    if (byPen || e.target.closest('input,select,button,[data-w] svg,.no-swipe')) { tx = null; return; }
     tx = e.touches[0].clientX; ty = e.touches[0].clientY;
   }, { passive: true });
   deck.addEventListener('touchend', (e) => {

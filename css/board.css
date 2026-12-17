@@ -19,9 +19,24 @@
 .wb-on .wb.bg-grid{background-color:#fff;
   background-image:linear-gradient(#DCE8F2 1.5px,transparent 1.5px),linear-gradient(90deg,#DCE8F2 1.5px,transparent 1.5px);
   background-size:40px 40px;background-position:-1px -1px}
-.wb-cur{position:absolute;left:0;top:0;border-radius:50%;pointer-events:none;display:none;box-sizing:border-box}
-.wb-on .wb.hov .wb-cur{display:block}
-.wb-cur.er{border:2px solid var(--navy);background:rgba(255,255,255,.55);box-shadow:0 0 0 1px #fff}
+
+/* the pointer for pen, tablet and mouse: centred on the tip, above everything, never clickable */
+.wb-ptr{position:fixed;left:0;top:0;z-index:99;pointer-events:none;opacity:0;transition:opacity .18s}
+.wb-ptr.show{opacity:1}
+.wb-ptr i,.wb-ptr b{position:absolute;left:0;top:0;border-radius:50%;box-sizing:border-box;transform:translate(-50%,-50%)}
+.wb-ptr i{width:var(--ring);height:var(--ring);transition:width .12s,height .12s}
+.wb-ptr b{width:var(--nib);height:var(--nib);background:var(--c);opacity:var(--na)}
+.wb-ptr.ink i{border:2.5px solid var(--c);background:rgba(96,193,229,.16);box-shadow:0 0 0 1.5px #fff,0 0 0 2.5px rgba(27,54,93,.35)}
+.wb-ptr.ink b{box-shadow:0 0 0 1px rgba(255,255,255,.9)}
+.wb-ptr.er i{display:none}
+.wb-ptr.er b{background:rgba(255,255,255,.55);border:2px solid var(--navy);box-shadow:0 0 0 1px #fff}
+.wb-ptr.spot i{background:rgba(215,38,61,.2);box-shadow:0 0 0 1.5px rgba(255,255,255,.75)}
+.wb-ptr.spot b{box-shadow:0 0 0 2px #fff}
+.wb-ptr.spot.down i{width:calc(var(--ring)*.72);height:calc(var(--ring)*.72)}
+/* while a pen is near: no second system cursor, and dragging the pen neither scrolls nor selects text */
+.pen-in,.pen-in *{cursor:none!important}
+.pen-in #deck{touch-action:none;user-select:none;-webkit-user-select:none}
+.pen-in #deck input,.pen-in #deck textarea{user-select:text;-webkit-user-select:text}
 
 /* tool bar: sits where the logo and section register are */
 /* vertical column in the left margin, rising from the corner button (slide content starts at x=80) */
@@ -50,4 +65,4 @@
 .wb-bar .seg button{width:42px;height:30px;border-radius:9px;font-size:12.5px}
 .wb-bar .seg button.on{background:#fff;color:var(--navy);box-shadow:0 1px 4px rgba(27,54,93,.18)}
 
-@media print{.wb-btn,.wb-bar{display:none!important}}
+@media print{.wb-btn,.wb-bar,.wb-ptr{display:none!important}}

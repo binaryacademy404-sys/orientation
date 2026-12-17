@@ -5,6 +5,8 @@
      "সাদা" and "খাতা" give a blank white / grid board for that slide
    - ← → and the footer buttons still change slides while it is open
    - rub with the back of the hand (or palm) to erase while the pen stays selected; ✋ button turns this on/off
+   - graphics tablet / stylus: a pointer follows the pen (also while hovering, and as a red dot while the board is closed),
+     line thickness follows pen pressure, the eraser end and the side button erase, and a resting palm is ignored
    keys while open: P pen · H highlighter · E eraser · 1–7 colour · Ctrl+Z undo · Ctrl+Y redo */
 (function () {
   const deck = document.getElementById('deck');
@@ -57,7 +59,7 @@
       const vis = visible(pg);
       if (vis.length) out.pages[k] = vis.map((s) => {
         const o = { t: s.t, c: s.c, w: s.w, p: s.pts.flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) };
-        if (s.t === 'er') o.q = s.pts.map((p) => Math.round(p[2] || s.w));   // hand erasing: width per point
+        if (s.t === 'er' || s.pts[0].length > 2) o.q = s.pts.map((p) => Math.round((p[2] || s.w) * 10) / 10);   // width per point: hand erasing, pen pressure
         return o;
       });
     });
@@ -70,7 +72,7 @@
 
   /* ---------- DOM ---------- */
   deck.insertAdjacentHTML('beforeend', `
-    <div class="wb no-adv no-swipe" aria-hidden="true"><canvas class="wb-main"></canvas><canvas class="wb-live"></canvas><div class="wb-cur"></div></div>
+    <div class="wb no-adv no-swipe" aria-hidden="true"><canvas class="wb-main"></canvas><canvas class="wb-live"></canvas></div>
     <button class="wb-btn no-adv" title="হোয়াইটবোর্ড (W)" aria-label="হোয়াইটবোর্ড">${svg(ICON.pen)}</button>
     <div class="wb-bar no-adv no-swipe" role="toolbar" aria-label="হোয়াইটবোর্ড">
       ${Object.keys(TOOLS).map((t) => `<button data-tool="${t}" title="${TOOLS[t]}" aria-label="${TOOLS[t]}">${svg(ICON[t])}</button>`).join('')}
@@ -89,7 +91,10 @@
       <button data-act="close" title="বন্ধ (Esc)" aria-label="বন্ধ">${svg(ICON.close)}</button>
     </div>`);
   const layer = deck.querySelector('.wb'), bar = deck.querySelector('.wb-bar'), btn = deck.querySelector('.wb-btn');
-  const main = layer.querySelector('.wb-main'), live = layer.querySelector('.wb-live'), curEl = layer.querySelector('.wb-cur');
+  const main = layer.querySelector('.wb-main'), live = layer.querySelector('.wb-live');
+  const ptr = document.createElement('div');          // the pointer everyone sees; on <body> so it stays above every panel
+  ptr.className = 'wb-ptr'; ptr.innerHTML = '<i></i><b></b>';
+  document.body.append(ptr);
   const mctx = main.getContext('2d'), lctx = live.getContext('2d');
 
   /* ---------- pages ---------- */
@@ -98,7 +103,19 @@
   const visible = (pg) => { const i = pg.acts.lastIndexOf('clear'); return pg.acts.slice(i + 1); };
 
   /* ---------- drawing ---------- */
-  function drawStroke(ctx, s) {
+  /* pressure ink: every point carries its own width; from > 1 draws only the newest part */
+  function drawInk(ctx, p, from = 1) {
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (from === 1) { ctx.beginPath(); ctx.arc(p[0][0], p[0][1], p[0][2] / 2, 0, Math.PI * 2); ctx.fill(); }
+    for (let i = Math.max(1, from); i < p.length; i++) {
+      const a = i === 1 ? p[0] : mid(p[i - 2], p[i - 1]), b = mid(p[i - 1], p[i]);
+      ctx.lineWidth = (p[i - 1][2] + p[i][2]) / 2;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.quadraticCurveTo(p[i - 1][0], p[i - 1][1], b[0], b[1]);
+      if (i === p.length - 1) ctx.lineTo(p[i][0], p[i][1]);
+      ctx.stroke();
+    }
+  }
+  function drawStroke(ctx, s, from) {
     const p = s.pts;
     ctx.save();
     ctx.lineCap = ctx.lineJoin = 'round';
@@ -116,6 +133,7 @@
       ctx.restore();
       return;
     }
+    if (s.t === 'pen' && p[0].length > 2) { drawInk(ctx, p, from); ctx.restore(); return; }
     if (s.t === 'hl') ctx.globalAlpha = 0.32;
     if (p.length < 3) {
       ctx.beginPath(); ctx.arc(p[0][0], p[0][1], s.w / 2, 0, Math.PI * 2); ctx.fill();
@@ -150,22 +168,57 @@
     const r = layer.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H];
   }
-  function moveCursor(e) {
-    const [x, y] = pt(e), w = width();
-    curEl.style.width = curEl.style.height = w + 'px';
-    curEl.style.transform = `translate(${x - w / 2}px,${y - w / 2}px)`;
+  /* pressure: 0.5 (what a pen without pressure reports) gives exactly the chosen size */
+  const pressW = (e, w, last) => {
+    const t = Math.max(1.6, w * (0.4 + 1.2 * (e.pressure || 0)));
+    return last ? last + (t - last) * 0.35 : t;        // eased, so the line does not wobble
+  };
+
+  /* ---------- the visible pointer ----------
+     on the open board: a ring in the pen's colour around the real nib size (or the eraser's circle), for pen and mouse
+     anywhere else: a red dot for a pen, because a hovering pen has no arrow of its own in many tablets and screen shares */
+  let at = null, penT = 0;                             // last pointer position; time of the last pen event
+  const penNear = () => at && at.type === 'pen' && performance.now() - penT < 800;
+  function drawPtr() {
+    const onBoard = at && st.on && at.board;
+    const mode = onBoard ? (at.er || st.tool === 'er' ? 'er' : 'ink') : at && at.type === 'pen' ? 'spot' : '';
+    document.documentElement.classList.toggle('pen-in', !!at && at.type === 'pen');
+    ptr.className = 'wb-ptr' + (mode ? ' show ' + mode : '') + (at && at.down ? ' down' : '');
+    if (!mode) return;
+    const k = window.stageScale || 1;
+    const nib = mode === 'spot' ? 16 : mode === 'er' ? SIZES[st.size] * 5 + 16 : width();
+    ptr.style.setProperty('--nib', nib * k + 'px');
+    ptr.style.setProperty('--ring', Math.max(mode === 'spot' ? 46 : 36, mode === 'ink' ? nib + 16 : 0) * k + 'px');
+    ptr.style.setProperty('--c', mode === 'ink' ? st.color : '#D7263D');
+    ptr.style.setProperty('--na', mode === 'ink' && st.tool === 'hl' ? 0.4 : 1);
+    ptr.style.transform = `translate(${at.x}px,${at.y}px)`;
   }
+  function track(e) {
+    if (e.pointerType === 'pen') penT = performance.now();
+    if (e.pointerType === 'touch') { if (!penNear()) { at = null; drawPtr(); } return; }
+    const s = strokes.get(e.pointerId);
+    at = { x: e.clientX, y: e.clientY, type: e.pointerType, board: !!s || layer.contains(e.target), down: e.buttons > 0, er: !!s && s.t === 'er' };
+    drawPtr();
+  }
+  ['pointermove', 'pointerdown', 'pointerup'].forEach((n) => window.addEventListener(n, track, { passive: true }));
+  document.addEventListener('pointerout', (e) => { if (!e.relatedTarget && at && e.pointerType === at.type) { at = null; drawPtr(); } });
+  window.addEventListener('blur', () => { at = null; drawPtr(); });
+  function refreshPtr() {                              // tool, slide or board changed under a still pen
+    if (at) at.board = layer.contains(document.elementFromPoint(at.x, at.y));
+    drawPtr();
+  }
+
   /* hand erasing, without touching the eraser button:
      - a touch much bigger than a fingertip (back of the hand, palm) erases, as wide as the hand
      - 3 or more touches at once are a hand too (for screens that report every touch as the same size)
-     - the eraser end of a stylus, or the right mouse button, also erases */
+     - the eraser end or the side button of a stylus, or the right mouse button, also erases (at the eraser's own size) */
   const HAND_PX = 34;                 // contact wider than this (screen px) = hand, not a finger
   const HAND_MIN = 90;                // smallest hand eraser, in stage px
   const scr = () => layer.getBoundingClientRect().width / W;          // screen px per stage px
   const contact = (e) => Math.max(e.width || 0, e.height || 0);
   const bigTouch = (e) => st.palm && e.pointerType === 'touch' && contact(e) >= HAND_PX;
   const handW = (e) => Math.min(420, Math.max(HAND_MIN, (contact(e) / scr()) * 1.25));
-  const altErase = (e) => (e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32))) || (e.pointerType === 'mouse' && e.button === 2);
+  const altErase = (e) => (e.pointerType === 'pen' && (e.button === 5 || e.button === 2 || (e.buttons & 34))) || (e.pointerType === 'mouse' && e.button === 2);
 
   const strokes = new Map();          // pointerId → stroke being drawn (several fingers / hands at once)
   function renderLive() { lctx.clearRect(0, 0, W, H); strokes.forEach((s) => { if (s.t !== 'er') drawStroke(lctx, s); }); }
@@ -178,12 +231,13 @@
   layer.addEventListener('pointerdown', (e) => {
     if (!st.on) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    if (e.pointerType === 'touch' && penNear()) { e.preventDefault(); return; }   // the hand resting on a pen display
     e.preventDefault();
     try { layer.setPointerCapture(e.pointerId); } catch (_) { /* synthetic events */ }
     const p = pt(e);
     let s;
-    if (bigTouch(e) || altErase(e)) { const w = bigTouch(e) ? handW(e) : SIZES[st.size] * 5 + 16; s = { t: 'er', hand: true, w, pts: [[p[0], p[1], w]] }; }
-    else s = { t: st.tool, c: st.color, w: width(), pts: [st.tool === 'er' ? [p[0], p[1], width()] : p] };
+    if (bigTouch(e) || altErase(e)) { const w = bigTouch(e) ? handW(e) : SIZES[st.size] * 5 + 16; s = { t: 'er', hand: bigTouch(e), w, pts: [[p[0], p[1], w]] }; }
+    else s = { t: st.tool, c: st.color, w: width(), pts: [st.tool === 'er' ? [p[0], p[1], width()] : st.tool === 'pen' && e.pointerType === 'pen' ? [p[0], p[1], pressW(e, width())] : p] };
     s.kind = e.pointerType;
     strokes.set(e.pointerId, s);
     // a hand that lands as several touches: every touch becomes part of the eraser
@@ -196,7 +250,6 @@
   });
   layer.addEventListener('pointermove', (e) => {
     if (!st.on) return;
-    if (e.pointerType === 'mouse') { layer.classList.add('hov'); moveCursor(e); }
     const s = strokes.get(e.pointerId);
     if (!s) return;
     if (!s.hand && bigTouch(e)) toHand(s, e);          // the hand was laid down after the first touch
@@ -206,9 +259,11 @@
       const q = pt(ev), l = s.pts[s.pts.length - 1];
       if (Math.hypot(q[0] - l[0], q[1] - l[1]) <= 1.2) return;
       if (s.t === 'er') q.push(s.hand && bigTouch(ev) ? handW(ev) : s.hand ? Math.max(l[2] || s.w, HAND_MIN) : s.w);
+      else if (l.length > 2) q.push(pressW(ev, s.w, l[2]));
       s.pts.push(q);
     });
     if (s.t === 'er') drawStroke(mctx, { ...s, pts: s.pts.slice(Math.max(0, before - 1)) });
+    else if (s.pts[0].length > 2 && strokes.size === 1) { if (s.pts.length > before) drawStroke(lctx, s, before); }   // only the new part: no lag on long lines
     else renderLive();
   });
   function finish(e) {
@@ -222,7 +277,6 @@
   }
   layer.addEventListener('pointerup', finish);
   layer.addEventListener('pointercancel', finish);
-  layer.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') layer.classList.remove('hov'); });
   layer.addEventListener('contextmenu', (e) => { if (st.on) e.preventDefault(); });
   layer.addEventListener('click', (e) => e.stopPropagation());
 
@@ -240,7 +294,7 @@
     if (st.bg === 'slide' && s && (s.classList.contains('dark') || s.classList.contains('section')) && /^#(1B365D|005A9C|111111)$/.test(st.color)) st.color = '#FFFFFF';
     setBg(st.bg);
   }
-  function close() { st.on = false; strokes.clear(); deck.classList.remove('wb-on'); layer.classList.remove('hov'); redraw(); }
+  function close() { st.on = false; strokes.clear(); deck.classList.remove('wb-on'); redraw(); }
   const toggle = () => (st.on ? close() : open());
 
   function sync() {
@@ -255,10 +309,7 @@
     bar.querySelector('[data-act=undo]').disabled = !pg.acts.length;
     bar.querySelector('[data-act=redo]').disabled = !pg.redo.length;
     bar.querySelector('[data-act=clear]').disabled = !visible(pg).length;
-    curEl.className = 'wb-cur' + (st.tool === 'er' ? ' er' : '');
-    curEl.style.background = st.tool === 'er' ? '' : st.color;
-    curEl.style.opacity = st.tool === 'hl' ? 0.4 : 1;
-    curEl.style.boxShadow = st.tool === 'er' ? '' : '0 0 0 1.5px rgba(255,255,255,.9),0 0 0 2.5px rgba(0,0,0,.25)';
+    refreshPtr();
   }
 
   btn.addEventListener('click', (e) => { e.currentTarget.blur(); toggle(); });
